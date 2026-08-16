@@ -1,0 +1,56 @@
+digraph refinamiento_identidad {
+  rankdir=TB;
+  fontname="Helvetica";
+  node [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#f5faf9", color="#16766c", penwidth=1.2];
+  edge [fontname="Helvetica", fontsize=9.5, color="#334155"];
+
+  subgraph cluster_identidad {
+    label="Módulo Identidad";
+    fontname="Helvetica"; fontsize=11.5; color="#94a3b8"; style="dashed"; labeljust=l; margin=20;
+    AuthController [fillcolor="#edf7f5"];
+    AuthService [fillcolor="#edf7f5"];
+  }
+
+  subgraph cluster_nucleo {
+    label="Módulo Núcleo";
+    fontname="Helvetica"; fontsize=11.5; color="#94a3b8"; style="dashed"; labeljust=l; margin=20;
+
+    subgraph cluster_captcha {
+      label="Resolución de CAPTCHA (puerto/adaptador)";
+      fontname="Helvetica"; fontsize=10; color="#c7d2dc"; style="dashed"; labeljust=l;
+      CaptchaService;
+      CaptchaProvider [label="«interface»\nCaptchaProvider", shape=box, style="rounded,filled", fillcolor="#d2ebe7"];
+      MockCaptchaProvider [label="MockCaptchaProvider\n(dev, sin secret key)"];
+      TurnstileCaptchaProvider [label="TurnstileCaptchaProvider\n(prod, fail-closed)"];
+      CaptchaConfig [label="CaptchaConfig\n(elige adaptador según\nTURNSTILE_SECRET_KEY)", shape=note, style=filled, fillcolor="#fff7ed", color="#c2760c", fontcolor="#7c4a03", fontsize=9.5];
+    }
+
+    subgraph cluster_jwt {
+      label="Cadena de autenticación/autorización";
+      fontname="Helvetica"; fontsize=10; color="#c7d2dc"; style="dashed"; labeljust=l;
+      JwtAuthenticationFilter;
+      JwtVerifier [label="JwtVerifier\n(firma RS256 + exp)"];
+      TokenBlacklistService [label="TokenBlacklistService\n(revocación, Redis)"];
+      SecurityFilterChain [label="SecurityFilterChain\n(deny by default)", fillcolor="#d2ebe7"];
+    }
+  }
+
+  turnstile_api [label="Cloudflare Turnstile\n(siteverify)", shape=box, style="rounded,filled", fillcolor="#fbeeea", color="#a3341f"];
+  redis [label="Redis", shape=box, style="rounded,filled", fillcolor="#edf7f5"];
+  peticion [label="Petición HTTP", shape=box, style="rounded,filled", fillcolor="#ffffff", color="#94a3b8"];
+
+  AuthController -> AuthService;
+  AuthService -> CaptchaService [label="verificarObligatorio()"];
+  CaptchaService -> CaptchaProvider [label="usa"];
+  MockCaptchaProvider -> CaptchaProvider [style=dashed, arrowhead=empty, label="implementa"];
+  TurnstileCaptchaProvider -> CaptchaProvider [style=dashed, arrowhead=empty];
+  CaptchaConfig -> CaptchaProvider [style=dotted, color="#c2760c", label="instancia"];
+  TurnstileCaptchaProvider -> turnstile_api [label="POST siteverify\n(fail-closed)", color="#a3341f", fontcolor="#a3341f"];
+
+  peticion -> JwtAuthenticationFilter;
+  JwtAuthenticationFilter -> JwtVerifier [label="1. valida firma/exp"];
+  JwtAuthenticationFilter -> TokenBlacklistService [label="2. ¿revocado?"];
+  TokenBlacklistService -> redis;
+  JwtAuthenticationFilter -> SecurityFilterChain [label="3. puebla SecurityContext\n(o lo deja vacío)"];
+  SecurityFilterChain -> AuthController [label="401/403 si no autenticado\n(el filtro nunca decide esto)"];
+}

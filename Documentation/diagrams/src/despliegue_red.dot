@@ -1,0 +1,36 @@
+digraph despliegue_red {
+  rankdir=LR;
+  fontname="Helvetica";
+  node [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#f5faf9", color="#16766c", penwidth=1.2];
+  edge [fontname="Helvetica", fontsize=9.5, color="#334155"];
+
+  spa [label="SPA (navegador)", shape=box, style="rounded,filled", fillcolor="#edf7f5"];
+  turnstile [label="Cloudflare Turnstile\n(siteverify)", shape=box, style="rounded,filled", fillcolor="#fbeeea", color="#a3341f"];
+
+  subgraph cluster_host {
+    label="Host Docker (docker-compose)";
+    fontname="Helvetica";
+    fontsize=11;
+    color="#94a3b8";
+    style="dashed";
+    labeljust=l;
+    margin=24;
+
+    app [label="app\n(monolito Spring Boot)\nusuario no-root · imagen\nmulti-stage (solo JRE)", fillcolor="#d2ebe7"];
+    dbid [label="db-identidad\n(PostgreSQL)"];
+    dbpf [label="db-perfil\n(PostgreSQL)"];
+    redis [label="redis"];
+
+    app -> dbid [label="net-identidad"];
+    app -> dbpf [label="net-perfil"];
+    app -> redis [label="net-redis"];
+    { rank=same; dbid; dbpf; redis; }
+  }
+
+  spa -> app [label="HTTPS\nJWT Bearer"];
+  app -> turnstile [label="HTTPS saliente\n(solo egress, fail-closed)", style=dashed, color="#a3341f", fontcolor="#a3341f"];
+
+  note [shape=note, style=filled, fillcolor="#fff7ed", color="#c2760c", fontcolor="#7c4a03", fontsize=10,
+        label="net-identidad, net-perfil y net-redis son redes bridge\naisladas entre sí. db-identidad, db-perfil y redis NUNCA\nse alcanzan entre ellos: solo app puentea las tres redes."];
+  note -> dbid [style=invis];
+}

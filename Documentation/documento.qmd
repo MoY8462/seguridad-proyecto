@@ -150,6 +150,9 @@ implementarlos de forma inconsistente, en cada aplicación por separado.
 | RNF-06 | Debe ser posible agregar un nuevo rol o campo de perfil modificando únicamente el módulo de Perfil, sin alterar el módulo de Identidad. | Modificabilidad (QAS-5) |
 | RNF-07 | El sistema debe limitar los intentos fallidos de autenticación por cuenta e IP mediante contadores con expiración automática. | Seguridad (QAS-1) |
 | RNF-08 | La indisponibilidad del módulo de Identidad puede bloquear el acceso de ambas aplicaciones; no se exige un mecanismo de degradación ni alta disponibilidad. | Disponibilidad (restricción aceptada) |
+| RNF-09 | Las contraseñas deben almacenarse únicamente como hash BCrypt con factor de costo ≥ 12; nunca en texto plano ni mediante un algoritmo reversible. | Seguridad (QAS-2) |
+| RNF-10 | Los refresh tokens deben almacenarse como hash, no en texto plano; al ser valores opacos de alta entropía generados por el servidor (no secretos elegidos por el usuario), no requieren sal adicional. | Seguridad (QAS-2) |
+| RNF-11 | El rate limiting de intentos fallidos de login (RNF-07) debe aplicarse tanto por cuenta como por IP de origen. | Seguridad (QAS-1) |
 
 ### Modelo de casos de uso
 
@@ -197,8 +200,8 @@ priorizando seguridad sobre interoperabilidad y modificabilidad.
 | Estímulo | Se envía una solicitud de validación de OTP para concretar el registro o el login. |
 | Artefacto | Servicio de Identidad / módulo de validación OTP. |
 | Entorno | Operación normal, tráfico desde la SPA. |
-| Respuesta | Se genera un OTP de un solo uso con expiración corta, almacenado en Redis con TTL; se invalida tras el primer uso o vencimiento; se limitan los intentos fallidos. |
-| Medida de respuesta | OTP expira en ≤5 minutos; máximo 3–5 intentos antes de bloqueo temporal; 0% de OTP reutilizables. |
+| Respuesta | Se genera un OTP de un solo uso con expiración corta, almacenado **hasheado (SHA-256)** en Redis con TTL; la clave se borra tras el primer uso exitoso o al superar el máximo de intentos fallidos, garantizando que no sea reutilizable. El registro exige además la resolución de un CAPTCHA real (Cloudflare Turnstile) validado contra el proveedor, con política *fail-closed* ante cualquier falla de red o del servicio externo. |
+| Medida de respuesta | OTP expira en ≤5 minutos; máximo `security.otp.max-intentos` intentos antes de invalidar el código; 0% de OTP reutilizables (verificado en código: la clave se elimina de Redis al validar); 0% de registros/logins completados sin resolver un CAPTCHA real cuando el proveedor está configurado. |
 
 **QAS-2 — Seguridad — Gestión de sesión (Bearer Token / JWT)**
 
@@ -219,8 +222,10 @@ priorizando seguridad sobre interoperabilidad y modificabilidad.
 | Estímulo | Intento de acceso o exfiltración de campos como tipo de diabetes, comorbilidades o nivel de glucosa promedio. |
 | Artefacto | Base de datos de Perfil (PostgreSQL). |
 | Entorno | Operación normal y escenario de brecha de datos. |
-| Respuesta | Los campos sensibles se cifran a nivel de columna (AES-256-GCM) mediante cifrado envolvente; la llave de cifrado se gestiona fuera de la base de datos. |
+| Respuesta | Los campos sensibles se cifran a nivel de columna con AES-256-GCM (IV de 12 bytes, tag de 128 bits) mediante un `AttributeConverter` de JPA; la llave (KEK) se gestiona fuera de la base de datos vía variable de entorno, y el arranque del servicio falla si no decodifica a 32 bytes exactos.[^cifrado-envolvente] |
 | Medida de respuesta | 100% de los campos clasificados como sensibles cifrados; todo acceso queda trazado; una fuga de la base de datos por sí sola no expone los valores en claro. |
+
+[^cifrado-envolvente]: La primera iteración de este documento describía este mecanismo como "cifrado envolvente" (envelope encryption). Es una imprecisión: envelope encryption implica una llave de datos (DEK) por registro, envuelta por una llave maestra (KEK). Lo implementado es cifrado directo de columna con una única KEK externa y estática — más simple, pero no rotable por registro. Ver la sección de segunda iteración para el detalle y las implicaciones de esta corrección.
 
 **QAS-4 — Interoperabilidad — Registro federado entre dos aplicaciones**
 
@@ -252,7 +257,15 @@ priorizando seguridad sobre interoperabilidad y modificabilidad.
   web (SPA)**; no existen clientes móviles nativos ni consumidores externos de
   la API.
 - No se cuenta con un proveedor contratado de SMS/WhatsApp para el envío de
-  OTP; el envío se simula durante el desarrollo del ejercicio académico.
+  OTP; el envío se simula durante el desarrollo del ejercicio académico
+  (el código se registra en el log del servidor en lugar de entregarse por un
+  canal real).
+- El CAPTCHA, en cambio, **ya no es simulado**: se resolvió con Cloudflare
+  Turnstile (modo Managed) mediante un adaptador propio, con claves de prueba
+  en desarrollo local y claves reales de una cuenta propia en el entorno
+  actual. Esto introduce una dependencia de red saliente real hacia un
+  tercero en el flujo síncrono de registro/login, con política *fail-closed*
+  ante cualquier falla de ese servicio.
 - No existe un marco regulatorio específico (p. ej. NOM-024-SSA3) que el
   proyecto deba cumplir de forma obligatoria; el análisis de datos sensibles se
   realiza como buena práctica de seguridad, no como cumplimiento normativo
@@ -291,6 +304,21 @@ priorizando seguridad sobre interoperabilidad y modificabilidad.
   solo degrada la integridad de los datos, sino que consume cuota de un
   eventual proveedor de SMS/correo; esta preocupación motivó la exigencia de
   CAPTCHA obligatorio en el flujo de registro.
+- **Contrato de API no documentado formalmente:** las vistas de componentes
+  describen qué módulos se comunican entre sí, pero no el contrato de datos
+  exacto entre la SPA y el backend. Esto permitió que `LoginResponse` y
+  `RegistroResponse` omitieran campos que el frontend siempre esperó
+  (`otpExpiraEn`, el correo en login) sin que ninguna vista lo hiciera
+  evidente; el problema solo se detectó al probar el flujo real de principio
+  a fin por la interfaz, no por pruebas directas a la API. Queda como
+  pendiente documentar los contratos formalmente (p. ej. vía OpenAPI, ya
+  disponible en el proyecto a través de springdoc) en una futura iteración.
+- **Tercero en el flujo de autenticación de un sistema de salud:** integrar
+  Cloudflare Turnstile implica que el navegador del usuario ejecuta un script
+  de un tercero antes de autenticarse, en un sistema que maneja datos
+  clínicos sensibles. No es un riesgo de seguridad del CAPTCHA en sí, sino una
+  consideración de privacidad/flujo de datos a documentar explícitamente si
+  el proyecto migrara de ejercicio académico a un despliegue con datos reales.
 
 ## Vistas de arquitectura
 
@@ -342,3 +370,93 @@ seguridad (tipo de diabetes, comorbilidades y nivel de glucosa promedio), así
 como al número de seguro social.
 
 ![Diagrama de clases del dominio de Identidad y Perfil.](diagrams/diagrama_clases.png){#fig-clases width=95%}
+
+## Segunda iteración: refinamiento de tácticas de seguridad
+
+La primera iteración de ADD 3.0, documentada en las secciones anteriores,
+tomó como elemento a refinar **el sistema completo** y produjo las tres
+vistas de arquitectura a nivel de módulo (Núcleo, Identidad, Perfil; capas de
+la SPA). Esa iteración resolvió la estructura gruesa del sistema, pero varios
+de los escenarios de atributos de calidad quedaron con una respuesta
+declarada en términos generales ("se cifran los campos", "se exige CAPTCHA")
+sin el concepto de diseño concreto —la táctica y su instanciación en
+código— que el método exige bajar en iteraciones sucesivas.
+
+### Objetivo de la iteración
+
+Refinar los elementos de **Núcleo** e **Identidad** cuyos escenarios de
+calidad (QAS-1, QAS-2, QAS-3) seguían sin una decisión de diseño concreta al
+cierre de la primera iteración, e instanciar esas decisiones directamente en
+la implementación: proveedor real de CAPTCHA, política de hashing de
+contraseñas y tokens, gestión de llaves de cifrado, y segmentación de red
+entre los servicios de datos.
+
+### Elementos elegidos para refinar
+
+- El puerto `CaptchaProvider` del módulo Núcleo y sus adaptadores concretos.
+- La cadena de autenticación/autorización basada en `JwtAuthenticationFilter`.
+- El mecanismo de cifrado de columna de `PerfilPaciente` (`EncryptedStringConverter`).
+- La topología de red de despliegue definida en `docker-compose.yml`.
+
+### Hallazgo de validación
+
+Al ejercitar el flujo de registro/login desde la SPA real —y no solo contra
+la API con `curl`, como se había hecho durante el desarrollo del módulo de
+Identidad— se detectó que `LoginResponse` y `RegistroResponse` nunca incluían
+el instante de expiración del OTP (`otpExpiraEn`) ni, en el caso de
+`LoginResponse`, el correo del usuario. El frontend siempre esperó ambos
+campos, lo que se traducía en un contador de cuenta regresiva roto
+(`NaN:NaN`) y un correo vacío en las pantallas de verificación de OTP. Ninguna
+de las vistas de la primera iteración exponía este contrato de datos, por lo
+que el defecto pasó inadvertido hasta la prueba de extremo a extremo. Se
+corrigió agregando `otpExpiraEn` a ambos DTOs de respuesta (calculado a
+partir del TTL configurado en `security.otp.ttl`) y reinyectando el correo en
+el cliente HTTP del frontend a partir del dato ya conocido en la petición de
+login, en lugar de asumirlo presente en la respuesta del servidor.
+
+### Decisiones arquitectónicas instanciadas
+
+| QAS | Decisión concreta | Táctica |
+|---|---|---|
+| QAS-1 | OTP almacenado como hash SHA-256 en Redis (nunca en claro); la clave se elimina tras el primer uso válido o al superar el máximo de intentos. | Manage credentials |
+| QAS-1 | CAPTCHA resuelto con Cloudflare Turnstile (modo Managed) detrás del puerto `CaptchaProvider`; `CaptchaConfig` selecciona entre `TurnstileCaptchaProvider` y `MockCaptchaProvider` según la presencia de `TURNSTILE_SECRET_KEY`, sin tocar `AuthService`. Política *fail-closed* si Cloudflare no responde. | Resist attacks |
+| QAS-2 | Contraseñas con `BCryptPasswordEncoder`, factor de costo 12. | Manage credentials |
+| QAS-2 | Refresh tokens de sesión almacenados como hash SHA-256 sin sal, justificado porque el valor de entrada ya es un token opaco de 32 bytes generado con `SecureRandom` (alta entropía), no un secreto elegido por el usuario. | Manage credentials |
+| QAS-2 | `JwtAuthenticationFilter` separa autenticación de autorización: valida firma y consulta la lista de revocación en Redis, pero nunca rechaza la petición por sí mismo; deja que la configuración *deny by default* del `SecurityFilterChain` decida el 401/403. | Authenticate actors / Authorize actors |
+| QAS-3 | Cifrado de columna con AES-256-GCM vía `AttributeConverter` de JPA; la KEK se lee de `ENCRYPTION_KEK` y el servicio falla al arrancar si no decodifica a 32 bytes exactos. | Encrypt data |
+| QAS-3 (nuevo) | Segmentación de red a nivel de despliegue: tres redes Docker aisladas (`net-identidad`, `net-perfil`, `net-redis`); solo el contenedor `app` puentea las tres, las bases de datos y Redis nunca se alcanzan entre sí. | Limit access |
+| QAS-3 (nuevo) | Imagen de contenedor multi-stage (JDK/Gradle solo en el build, JRE en el runtime) ejecutando como usuario no-root dedicado. | Limit exposure |
+| QAS-4/QAS-5 | El patrón puerto/adaptador aplicado a `CaptchaProvider` es la misma táctica de desacoplamiento que QAS-5 ya describe para el esquema de `Perfil`, ahora aplicada a un proveedor externo intercambiable; se replicó de forma independiente y simétrica en el frontend (`CaptchaWidget` como interfaz propia sobre el SDK de Turnstile). | Abstract common services |
+
+### Vistas actualizadas
+
+A diferencia de la primera iteración, estas vistas no rehacen los diagramas
+generales: profundizan específicamente en los elementos refinados en esta
+iteración, siguiendo el principio de ADD 3.0 de acotar cada vista al alcance
+de la iteración que la produjo.
+
+![Segmentación de red del despliegue y dependencia externa hacia el proveedor de CAPTCHA.](diagrams/despliegue_red.png){#fig-red width=95%}
+
+![Refinamiento interno de Identidad y Núcleo: patrón puerto/adaptador de CAPTCHA y cadena de autenticación/autorización basada en JWT.](diagrams/refinamiento_identidad.png){#fig-refinamiento width=95%}
+
+### Hallazgos y trabajo pendiente para una futura iteración
+
+- El rate limiting de intentos fallidos (RNF-07, RNF-11) solo se aplica hoy
+  por `usuario_id`; el IP de origen se reenvía a Cloudflare Turnstile pero no
+  alimenta el contador de intentos del propio sistema. Cerrar esta brecha
+  requiere agregar el IP como clave adicional en `RateLimiterService`.
+- El cifrado de campo de `PerfilPaciente` usa una única KEK estática, no
+  cifrado envolvente en sentido estricto (ver nota en QAS-3). Definir si el
+  proyecto requiere rotación de llave por registro queda como decisión
+  pendiente para una futura iteración.
+- Los contratos de la API HTTP entre la SPA y el backend no están
+  documentados de forma independiente de la implementación; formalizarlos
+  con OpenAPI evitaría que un contrato incompleto llegue a producción sin
+  que ninguna vista lo refleje, como ocurrió con `otpExpiraEn`.
+- La dependencia hacia Cloudflare Turnstile no cuenta con un mecanismo de
+  reintento ni con métricas de disponibilidad propias; ante una caída
+  prolongada del proveedor, el registro y el login con CAPTCHA obligatorio
+  quedarían bloqueados por la política *fail-closed* — comportamiento
+  deliberado dado el driver de seguridad, pero que amplía la superficie de
+  RNF-08 (disponibilidad concentrada) más allá del propio módulo de
+  Identidad.
