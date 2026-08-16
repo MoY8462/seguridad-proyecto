@@ -1,0 +1,25 @@
+# --- Secretos y configuración local ---
+.env
+.env.*.local
+*.pem
+*.key
+
+# --- Gradle / compilación IDE ---
+.gradle/
+build/
+bin/
+
+# --- IDEs ---
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# --- Sistema operativo ---
+.DS_Store
+Thumbs.db
+
+# --- Logs ---
+*.log

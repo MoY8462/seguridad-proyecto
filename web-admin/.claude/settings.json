@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(/Users/moisessanchez/Documents/Seguridad-Proyecto/web-admin/node_modules/.bin/tsc --noEmit --strict --ignoreConfig /tmp/narrow_test.ts)",
+      "Bash(npm run *)"
+    ]
+  }
+}

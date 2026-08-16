@@ -1,0 +1,99 @@
+services:
+
+  db-identidad:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_IDENTIDAD_NAME:-identidad}
+      POSTGRES_USER: ${DB_IDENTIDAD_USER}
+      POSTGRES_PASSWORD: ${DB_IDENTIDAD_PASSWORD}
+    volumes:
+      - db-identidad-data:/var/lib/postgresql/data
+    networks:
+      - net-identidad
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_IDENTIDAD_USER} -d ${DB_IDENTIDAD_NAME:-identidad}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-perfil:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_PERFIL_NAME:-perfil}
+      POSTGRES_USER: ${DB_PERFIL_USER}
+      POSTGRES_PASSWORD: ${DB_PERFIL_PASSWORD}
+    volumes:
+      - db-perfil-data:/var/lib/postgresql/data
+    networks:
+      - net-perfil
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_PERFIL_USER} -d ${DB_PERFIL_NAME:-perfil}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks:
+      - net-redis
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    environment:
+      SERVER_PORT: 8080
+      DB_IDENTIDAD_URL: jdbc:postgresql://db-identidad:5432/${DB_IDENTIDAD_NAME:-identidad}
+      DB_IDENTIDAD_USER: ${DB_IDENTIDAD_USER}
+      DB_IDENTIDAD_PASSWORD: ${DB_IDENTIDAD_PASSWORD}
+      DB_PERFIL_URL: jdbc:postgresql://db-perfil:5432/${DB_PERFIL_NAME:-perfil}
+      DB_PERFIL_USER: ${DB_PERFIL_USER}
+      DB_PERFIL_PASSWORD: ${DB_PERFIL_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+      JWT_ISSUER: ${JWT_ISSUER:-salud-auth}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+      ENCRYPTION_KEK: ${ENCRYPTION_KEK}
+      RATE_LIMIT_UMBRAL_CAPTCHA: ${RATE_LIMIT_UMBRAL_CAPTCHA:-5}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      db-identidad:
+        condition: service_healthy
+      db-perfil:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - net-identidad
+      - net-perfil
+      - net-redis
+
+networks:
+  # Cada red conecta a `app` con UN solo servicio de datos. db-perfil y db-identidad
+  # nunca comparten red entre sí ni con redis: solo `app` puede alcanzar a los tres.
+  net-identidad:
+    driver: bridge
+  net-perfil:
+    driver: bridge
+  net-redis:
+    driver: bridge
+
+volumes:
+  db-identidad-data:
+  db-perfil-data:

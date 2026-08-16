@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: salud-auth-backend
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+server:
+  port: ${SERVER_PORT:8080}
+
+app:
+  datasource:
+    identidad:
+      url: ${DB_IDENTIDAD_URL:jdbc:postgresql://localhost:5432/identidad}
+      username: ${DB_IDENTIDAD_USER:identidad_user}
+      password: ${DB_IDENTIDAD_PASSWORD:}
+      driver-class-name: org.postgresql.Driver
+    perfil:
+      url: ${DB_PERFIL_URL:jdbc:postgresql://localhost:5432/perfil}
+      username: ${DB_PERFIL_USER:perfil_user}
+      password: ${DB_PERFIL_PASSWORD:}
+      driver-class-name: org.postgresql.Driver
+  flyway:
+    identidad-location: ${FLYWAY_IDENTIDAD_LOCATION:filesystem:db/identidad/migrations}
+    perfil-location: ${FLYWAY_PERFIL_LOCATION:filesystem:db/perfil/migrations}
+
+security:
+  jwt:
+    # PEM completo (con cabeceras -----BEGIN/END-----), nunca un valor real versionado aquí.
+    public-key: ${JWT_PUBLIC_KEY:}
+    private-key: ${JWT_PRIVATE_KEY:}
+    issuer: ${JWT_ISSUER:salud-auth}
+    access-token-ttl: ${JWT_ACCESS_TTL:15m}
+    refresh-token-ttl: ${JWT_REFRESH_TTL:7d}
+  otp:
+    longitud: ${OTP_LONGITUD:6}
+    ttl: ${OTP_TTL:5m}
+    max-intentos: ${OTP_MAX_INTENTOS:5}
+  rate-limit:
+    ventana: ${RATE_LIMIT_VENTANA:15m}
+    umbral-captcha: ${RATE_LIMIT_UMBRAL_CAPTCHA:5}
+  captcha:
+    turnstile:
+      # Secret key de Cloudflare Turnstile. Vacía = se usa el CaptchaProvider simulado.
+      secret-key: ${TURNSTILE_SECRET_KEY:}
+  encryption:
+    # KEK AES-256 en Base64 (32 bytes), cargada solo desde variable de entorno.
+    kek: ${ENCRYPTION_KEK:}
+  cors:
+    # Orígenes exactos permitidos, separados por coma. Nunca "*" (allowCredentials=true).
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  cookies:
+    # Flag Secure de la cookie httpOnly del refresh token. false solo en local (HTTP);
+    # debe ser true en cualquier entorno servido por HTTPS.
+    secure: ${COOKIE_SECURE:false}
+  public-paths:
+    - /api/auth/register
+    - /api/auth/login
+    - /api/auth/verify-otp
+    - /api/auth/refresh
+    - /v3/api-docs/**
+    - /swagger-ui/**
+    - /swagger-ui.html
+    - /actuator/health
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO
+    com.clinica: DEBUG

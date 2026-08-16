@@ -1,0 +1,344 @@
+---
+title: "Seguridad en Sistemas de Información"
+header-includes: |
+  \usepackage{xcolor}
+  \definecolor{myorange}{HTML}{002AFF}
+  \usepackage{titlesec}
+  \titleformat{\section}{\normalfont\Large\bfseries\color{myorange}}{\thesection}{1em}{}
+  \titleformat{\subsection}{\normalfont\large\bfseries\color{myorange}}{\thesubsection}{1em}{}
+  \titleformat{\subsubsection}{\normalfont\normalsize\bfseries\color{myorange}}{\thesubsubsection}{1em}{}
+  \titleformat{\paragraph}{\normalfont\normalsize\bfseries\color{myorange}}{\theparagraph}{1em}{}
+  \usepackage[left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm]{geometry}
+  \usepackage{titling}
+  \usepackage{amsmath}
+  \usepackage{amssymb}
+  \pretitle{\vspace*{1.5cm}\begin{center}\Huge\bfseries}
+  \posttitle{\end{center}\vspace{0.6cm}}
+  \preauthor{\begin{center}\large}
+  \postauthor{\end{center}\vspace{0.4cm}}
+format:
+  pdf:
+    documentclass: article
+
+---
+```{=latex}
+\thispagestyle{empty}
+\begin{center}
+\textsc{Centro de Investigación y de Estudios Avanzados}\\[0.5cm]
+\textsc{Maestría en Ciencias de la Computación}\\[2cm]
+\begin{center}
+\huge\bfseries Módulo Centralizado de Registro y Login para Aplicaciones de Monitoreo de Pacientes.
+\end{center}
+\vspace{2cm}
+{\Large \textbf{Alumnos}}\\[0.3cm]
+{\normalsize \textbf{Ana}}\\[0.3cm]
+{\normalsize \textbf{Yanitza}}\\[0.3cm]
+{\normalsize \textbf{Julio}}\\[0.3cm]
+{\normalsize \textbf{Moisés Alejandro Sánchez Vergara}}\\[0.3cm]
+{\Large \textbf{Profesor}}\\[0.3cm]
+{\normalsize \textbf{Dra. Brisbane Ovilla Martínez}}\\[2cm]
+12 de agosto del 2026
+\end{center}
+
+\newpage
+```
+
+# Introducción
+
+El presente trabajo se desarrolla en el marco de la asignatura Seguridad en
+Sistemas de Información, y aborda el diseño de la arquitectura de seguridad para el
+subsistema encargado del registro y la autenticación de usuarios de un sistema de
+monitoreo de pacientes con enfermedades no transmisibles. Ese sistema está
+compuesto por dos aplicaciones internas que comparten un mismo universo de
+usuarios —pacientes, personal médico y personal administrativo— pero que exponen
+funcionalidades distintas según el rol de cada usuario.
+
+Dado que ambas aplicaciones requieren identificar y autenticar a los mismos
+usuarios, se decidió centralizar el registro y el inicio de sesión en un único
+módulo, evitando la duplicación de credenciales y reduciendo la superficie de
+ataque asociada a mantener múltiples fuentes de verdad para la identidad de un
+mismo usuario. Este documento se enfoca exclusivamente en el diseño de ese módulo
+centralizado, empleando el método Attribute-Driven Design (ADD) 3.0 como guía para
+transformar los atributos de calidad —principalmente seguridad, y en menor medida
+interoperabilidad y modificabilidad— en decisiones arquitectónicas concretas.
+
+Las secciones siguientes documentan, en orden, el caso de negocio que motiva el
+módulo y las tareas concretas de cada una de las dos aplicaciones, los
+requerimientos del sistema expresados como modelo de casos de uso y escenarios de
+atributos de calidad, las restricciones y preocupaciones arquitecturales que
+acotaron el espacio de decisión, y finalmente las vistas de arquitectura —de
+referencia, de componentes y de clases— que resultaron del proceso de diseño
+iterativo.
+
+# Arquitectura de software propuesta
+
+## Caso de negocio
+
+El sistema completo tiene como propósito apoyar el seguimiento clínico de
+pacientes con enfermedades no transmisibles (diabetes, hipertensión, enfermedad
+cardiovascular, EPOC, enfermedad renal crónica, entre otras), permitiendo que el
+propio paciente registre y consulte información de su condición, y que el
+personal médico y de enfermería le dé seguimiento a distancia. Para ello coexisten
+dos aplicaciones internas que consumen el mismo módulo de Registro y Login, pero
+que a partir de ahí resuelven tareas de negocio distintas.
+
+### Tareas de la aplicación de Paciente
+
+- Completar el registro con los datos clínicos iniciales del rol: tipo de
+  diabetes, comorbilidades, datos antropométricos (peso, talla) y número de
+  seguro social o afiliación.
+- Vincular dispositivos de monitoreo remoto (glucómetro, tensiómetro, oxímetro u
+  otros sensores IoT) a su perfil.
+- Consultar su propio historial de mediciones biométricas (glucosa, frecuencia
+  cardíaca, presión arterial, actividad física) capturadas por los dispositivos
+  vinculados.
+- Ver el médico tratante o centro de salud asignado, y su contacto de emergencia
+  registrado.
+
+### Tareas de la aplicación Clínica y Administrativa
+
+- **Médico:** completar su registro con cédula profesional y especialidad
+  (validada antes de activar la cuenta), dar seguimiento remoto a los pacientes
+  bajo su cuidado, revisar el historial biométrico reportado por los
+  dispositivos del paciente, y firmar electrónicamente planes de cuidado o
+  indicaciones.
+- **Enfermera:** completar su registro con cédula profesional y área o nivel de
+  atención (triage, atención domiciliaria, monitoreo remoto, consulta externa),
+  y apoyar el seguimiento de los pacientes asignados al equipo médico
+  correspondiente.
+- **Administrador:** gestionar altas y bajas de usuarios, asignar niveles de
+  permisos, y revisar auditoría de accesos y reportes estadísticos del sistema.
+  Su alta se realiza mediante un código de invitación o token generado por el
+  propio sistema, en lugar de un registro abierto.
+
+Ambas aplicaciones dependen del mismo módulo centralizado para resolver "quién es
+el usuario y qué rol tiene"; a partir de esa respuesta, cada aplicación aplica su
+propia lógica de negocio sobre los datos de perfil correspondientes. El valor de
+centralizar el módulo de identidad es evitar que un mismo usuario mantenga
+credenciales distintas en cada aplicación, y concentrar en un solo lugar los
+controles de seguridad críticos —verificación de identidad, emisión de sesión y
+protección de datos sensibles— en lugar de duplicarlos, y potencialmente
+implementarlos de forma inconsistente, en cada aplicación por separado.
+
+## Requerimientos del sistema
+
+### Requerimientos funcionales
+
+| ID | Requerimiento |
+|---|----------|
+| RF-01 | El sistema debe permitir el registro de una cuenta base con los datos comunes: nombre completo, documento de identidad, correo, contraseña, teléfono, fecha de nacimiento, género y rol. |
+| RF-02 | El sistema debe enviar un código OTP al correo del usuario y validarlo antes de activar la cuenta recién registrada. |
+| RF-03 | El sistema debe permitir completar el registro con los datos específicos del rol (Paciente, Médico, Enfermera o Administrador) en el primer ingreso a cualquiera de las dos aplicaciones. |
+| RF-04 | El sistema debe autenticar usuarios mediante correo y contraseña, exigiendo validación adicional por OTP en cada inicio de sesión. |
+| RF-05 | El sistema debe exigir la resolución de un CAPTCHA en todo intento de registro. |
+| RF-06 | El sistema debe exigir CAPTCHA de forma adaptativa en el login, activándose a partir de un umbral de intentos fallidos por cuenta o por IP. |
+| RF-07 | El sistema debe emitir un token de sesión (JWT) firmado tras una autenticación exitosa, con la información de rol del usuario embebida como claim. |
+| RF-08 | El sistema debe permitir cerrar sesión revocando el token vigente antes de su expiración natural. |
+| RF-09 | El sistema debe permitir renovar la sesión mediante un refresh token, rotándolo en cada uso. |
+| RF-10 | El sistema debe restringir el alta de usuarios con rol Administrador a un código de invitación generado por el propio sistema, en lugar de un registro abierto. |
+| RF-11 | El sistema debe permitir vincular dispositivos de monitoreo remoto (glucómetro, tensiómetro, oxímetro u otros sensores IoT) al perfil de un Paciente. |
+
+### Requerimientos no funcionales
+
+| ID | Requerimiento | Atributo de calidad relacionado |
+|---|-----|----|
+| RNF-01 | Los códigos OTP deben expirar en un máximo de 5 minutos y no deben ser reutilizables tras su primer uso o vencimiento. | Seguridad (QAS-1) |
+| RNF-02 | Los tokens de acceso deben tener un tiempo de vida máximo de 15 minutos y ser revocables en menos de 1 minuto ante un logout o compromiso detectado. | Seguridad (QAS-2) |
+| RNF-03 | Los campos de datos de salud clasificados como sensibles (tipo de diabetes, comorbilidades, nivel de glucosa promedio) deben almacenarse cifrados a nivel de columna, con la llave de cifrado gestionada fuera de la base de datos. | Seguridad (QAS-3) |
+| RNF-04 | El control de acceso mediante Bearer Token debe aplicarse por defecto ("deny by default") a cualquier endpoint nuevo, sin depender de que se configure explícitamente caso por caso. | Seguridad (QAS-2) |
+| RNF-05 | El sistema no debe permitir la duplicación de identidades entre las dos aplicaciones que consumen el módulo. | Interoperabilidad (QAS-4) |
+| RNF-06 | Debe ser posible agregar un nuevo rol o campo de perfil modificando únicamente el módulo de Perfil, sin alterar el módulo de Identidad. | Modificabilidad (QAS-5) |
+| RNF-07 | El sistema debe limitar los intentos fallidos de autenticación por cuenta e IP mediante contadores con expiración automática. | Seguridad (QAS-1) |
+| RNF-08 | La indisponibilidad del módulo de Identidad puede bloquear el acceso de ambas aplicaciones; no se exige un mecanismo de degradación ni alta disponibilidad. | Disponibilidad (restricción aceptada) |
+
+### Modelo de casos de uso
+
+Los actores del módulo corresponden a los cuatro roles definidos en el
+formulario de registro: Paciente, Médico, Enfermera y Administrador. Los
+cuatro se generalizan en un actor **Usuario**, dado que comparten exactamente
+los mismos casos de uso de registro base y autenticación; los casos de
+completitud de perfil varían según el rol asignado, como se detalló en el
+caso de negocio. El diagrama siguiente representa estos casos de uso y las
+relaciones de inclusión y extensión entre ellos: la verificación por OTP se
+incluye siempre en el registro y en el login, mientras que la resolución de
+CAPTCHA se incluye de forma obligatoria en el registro y se extiende de forma
+condicional en el login, únicamente cuando se supera el umbral de intentos
+fallidos.
+
+![Diagrama de casos de uso del módulo de Registro y Login.](diagrams/diagrama_casos_uso.png){#fig-casosuso width=95%}
+
+Cada caso de uso materializa uno o más de los requerimientos funcionales
+definidos anteriormente, y a su vez cada uno queda cubierto por al menos un
+escenario de atributos de calidad, completando la trazabilidad
+Requerimientos → Casos de uso → Atributos de calidad que guía el resto del
+documento.
+
+| Caso de uso | Actor(es) | Requerimiento(s) | Atributo de calidad | Descripción breve |
+|---|---|---|---|---|
+| Registrar cuenta base | Usuario (todos los roles) | RF-01 | QAS-4 | Captura los datos comunes (nombre, correo, contraseña, teléfono, etc.) y crea el usuario sin rol completado aún. |
+| Verificar OTP | Usuario (todos los roles) | RF-02, RF-04 | QAS-1 | Valida el código de un solo uso enviado por correo, tanto para activar la cuenta como en cada inicio de sesión. |
+| Resolver CAPTCHA | Usuario (todos los roles) | RF-05, RF-06 | QAS-1 | Exige y valida la resolución de un CAPTCHA; obligatorio en el registro, adaptativo en el login. |
+| Completar registro por rol | Usuario (todos los roles) | RF-03, RF-10, RF-11 | QAS-4, QAS-5 | Solicita y almacena los datos específicos del rol en el primer ingreso a cualquiera de las dos aplicaciones. |
+| Iniciar sesión | Usuario (todos los roles) | RF-04, RF-06, RF-07 | QAS-1, QAS-2 | Autentica credenciales, aplica CAPTCHA adaptativo según intentos fallidos, valida OTP y emite un token de sesión (JWT). |
+| Cerrar sesión | Usuario (todos los roles) | RF-08 | QAS-2 | Invalida el token vigente antes de su expiración natural mediante una lista de revocación. |
+| Renovar sesión | Usuario (todos los roles) | RF-09 | QAS-2 | Obtiene un nuevo token de acceso a partir de un refresh token válido, con rotación del mismo. |
+
+### Escenarios de atributos de calidad
+
+Siguiendo el método ADD 3.0, se formularon los siguientes escenarios de
+atributos de calidad como guía principal para las decisiones arquitectónicas,
+priorizando seguridad sobre interoperabilidad y modificabilidad.
+
+**QAS-1 — Seguridad — Autenticación robusta (OTP)**
+
+| Campo | Descripción |
+|---|------|
+| Fuente | Usuario legítimo o atacante que intenta suplantar identidad durante el registro. |
+| Estímulo | Se envía una solicitud de validación de OTP para concretar el registro o el login. |
+| Artefacto | Servicio de Identidad / módulo de validación OTP. |
+| Entorno | Operación normal, tráfico desde la SPA. |
+| Respuesta | Se genera un OTP de un solo uso con expiración corta, almacenado en Redis con TTL; se invalida tras el primer uso o vencimiento; se limitan los intentos fallidos. |
+| Medida de respuesta | OTP expira en ≤5 minutos; máximo 3–5 intentos antes de bloqueo temporal; 0% de OTP reutilizables. |
+
+**QAS-2 — Seguridad — Gestión de sesión (Bearer Token / JWT)**
+
+| Campo | Descripción |
+|---|------|
+| Fuente | Cliente autenticado (SPA) o atacante con token robado o interceptado. |
+| Estímulo | Se presenta un JWT para acceder a un recurso protegido. |
+| Artefacto | Filtro de seguridad del monolito, aplicado a todos los controladores protegidos. |
+| Entorno | Producción / operación normal. |
+| Respuesta | Se valida firma (RS256), expiración y claims; se revocan tokens comprometidos mediante lista negra en Redis con TTL igual al tiempo restante del token. |
+| Medida de respuesta | Tiempo de vida del access token ≤15 min; revocación efectiva en menos de 1 minuto tras logout o compromiso detectado. |
+
+**QAS-3 — Seguridad — Protección de datos sensibles de salud**
+
+| Campo | Descripción |
+|---|------|
+| Fuente | Atacante interno o externo, o fuga accidental (log, backup mal configurado). |
+| Estímulo | Intento de acceso o exfiltración de campos como tipo de diabetes, comorbilidades o nivel de glucosa promedio. |
+| Artefacto | Base de datos de Perfil (PostgreSQL). |
+| Entorno | Operación normal y escenario de brecha de datos. |
+| Respuesta | Los campos sensibles se cifran a nivel de columna (AES-256-GCM) mediante cifrado envolvente; la llave de cifrado se gestiona fuera de la base de datos. |
+| Medida de respuesta | 100% de los campos clasificados como sensibles cifrados; todo acceso queda trazado; una fuga de la base de datos por sí sola no expone los valores en claro. |
+
+**QAS-4 — Interoperabilidad — Registro federado entre dos aplicaciones**
+
+| Campo | Descripción |
+|---|------|
+| Fuente | Usuario que ya completó el registro base y ahora ingresa por primera vez a la segunda aplicación. |
+| Estímulo | Primer login en la segunda aplicación con credenciales ya existentes. |
+| Artefacto | Módulo de Identidad, compartido por ambas aplicaciones. |
+| Entorno | Ambas aplicaciones consumen el mismo módulo de identidad a través de la SPA. |
+| Respuesta | El sistema reconoce al usuario existente, detecta datos de rol faltantes y dispara el flujo de completar registro sin duplicar identidad. |
+| Medida de respuesta | 0% de duplicación de identidades; consistencia de datos comunes al 100% entre ambas aplicaciones. |
+
+**QAS-5 — Modificabilidad — Incorporación de nuevos roles o campos**
+
+| Campo | Descripción |
+|---|------|
+| Fuente | Equipo de desarrollo. |
+| Estímulo | Se requiere agregar un nuevo rol o un nuevo campo específico a un rol existente. |
+| Artefacto | Módulo de Perfil (esquema de datos por rol). |
+| Entorno | Tiempo de diseño o desarrollo, sin afectar producción activa. |
+| Respuesta | El esquema de datos por rol está desacoplado del módulo de Identidad, permitiendo añadir campos o roles sin modificar el núcleo de autenticación. |
+| Medida de respuesta | Agregar un rol o campo requiere cambios únicamente en el módulo de Perfil, sin tocar el módulo de Identidad. |
+
+### Restricciones
+
+- El sistema de identidad será un **proveedor propio** (IdP a medida), sin
+  dependencia de un estándar externo como OAuth2/OIDC gestionado por un tercero.
+- El acceso al módulo se realiza únicamente a través de una **única aplicación
+  web (SPA)**; no existen clientes móviles nativos ni consumidores externos de
+  la API.
+- No se cuenta con un proveedor contratado de SMS/WhatsApp para el envío de
+  OTP; el envío se simula durante el desarrollo del ejercicio académico.
+- No existe un marco regulatorio específico (p. ej. NOM-024-SSA3) que el
+  proyecto deba cumplir de forma obligatoria; el análisis de datos sensibles se
+  realiza como buena práctica de seguridad, no como cumplimiento normativo
+  formal.
+- El despliegue se realiza mediante **Docker Compose** en un entorno local, sin
+  infraestructura cloud contratada.
+- El stack tecnológico está fijado a **Spring Boot** sobre Java, con
+  **PostgreSQL** como motor relacional y **Redis** como almacén de estado
+  efímero de seguridad.
+- Si el módulo centralizado de identidad deja de estar disponible, se acepta
+  que **ambas aplicaciones queden completamente bloqueadas**; no se requiere un
+  mecanismo de degradación que permita operar con tokens ya emitidos.
+
+### Preocupaciones arquitecturales
+
+- **Seguridad de datos de salud:** el tipo de diabetes, las comorbilidades y el
+  nivel de glucosa promedio constituyen información sensible que exige un
+  tratamiento diferenciado del resto de los datos de perfil, tanto en
+  almacenamiento como en control de acceso.
+- **Gestión de llaves criptográficas:** la fortaleza del cifrado de campo
+  depende enteramente de que la llave de cifrado no resida junto con los datos
+  que protege; esto condiciona la elección de un mecanismo de gestión de
+  secretos separado de la base de datos.
+- **Aplicación uniforme del control de acceso:** el uso del Bearer Token debe
+  quedar garantizado estructuralmente (configuración "deny by default") y no
+  depender de que cada desarrollador recuerde proteger cada endpoint nuevo.
+- **Disponibilidad concentrada:** al centralizar la identidad en un único
+  módulo, su caída bloquea ambas aplicaciones; esta concentración de riesgo se
+  acepta explícitamente como restricción del proyecto, pero se documenta como
+  preocupación para trabajo futuro.
+- **Evolución hacia microservicios:** aunque el sistema se despliega como
+  monolito modular, las fronteras entre módulos y la separación física de
+  bases de datos se diseñaron para que una futura extracción a microservicios
+  independientes requiera cambios acotados.
+- **Costo de abuso del canal de OTP:** un registro automatizado y masivo no
+  solo degrada la integridad de los datos, sino que consume cuota de un
+  eventual proveedor de SMS/correo; esta preocupación motivó la exigencia de
+  CAPTCHA obligatorio en el flujo de registro.
+
+## Vistas de arquitectura
+
+A partir de las decisiones documentadas en las secciones anteriores, se
+construyeron tres vistas complementarias del sistema: una vista de arquitectura
+de referencia que muestra los grandes bloques del sistema y su despliegue, un
+diagrama de componentes que detalla los elementos internos de cada bloque y sus
+dependencias, y un diagrama de clases que documenta el modelo de datos del
+dominio de identidad y perfil.
+
+### Arquitectura de referencia
+
+La siguiente vista resume el sistema completo: la SPA construida bajo el
+patrón MVVM consume el backend, implementado como un monolito modular en Spring
+Boot desplegado en contenedores Docker. Dentro del backend, los módulos de
+Núcleo, Identidad y Perfil mantienen fronteras internas claras, y cada uno de
+los módulos con datos persistentes se conecta a su propia instancia de
+PostgreSQL. Redis actúa como almacén de estado efímero de seguridad (rate
+limiting y lista de revocación de tokens), y el módulo de Identidad se conecta
+a los proveedores externos de CAPTCHA y de OTP.
+
+![Arquitectura de referencia del módulo de Registro y Login.](diagrams/arquitectura_referencia.png){#fig-arquitectura width=95%}
+
+### Diagrama de componentes
+
+El diagrama de componentes profundiza en la estructura interna de la SPA y del
+backend. En la SPA se distinguen las capas de Vista, ViewModel, Dominio (casos
+de uso y puertos de repositorio) e Infraestructura, comunicadas en cascada. En
+el backend, los componentes del Núcleo —Filtro JWT, OtpService y
+RateLimiter— son de naturaleza transversal y se aplican a los controladores de
+los módulos de Identidad y de Perfil, cada uno de los cuales sigue una
+estructura interna de Controller, Service y Repository, con su propio motor de
+PostgreSQL.
+
+![Diagrama de componentes de la SPA y del backend modular.](diagrams/diagrama_componentes.png){#fig-componentes width=95%}
+
+### Diagrama de clases
+
+El diagrama de clases documenta el modelo de datos que soporta al módulo. La
+clase `Usuario` concentra los datos comunes del registro base y se asocia con
+múltiples instancias de `SesionToken` (una por sesión activa) y de
+`OtpChallenge` (una por verificación en curso). Según el rol asignado, un
+`Usuario` se asocia con, a lo sumo, una instancia de `PerfilPaciente`,
+`PerfilMedico`, `PerfilEnfermera` o `PerfilAdministrador`, reflejando el flujo
+de registro progresivo y las tareas específicas de cada rol descritas en el
+caso de negocio. Los campos marcados como `[cifrado]` en `PerfilPaciente`
+corresponden a los datos sensibles de salud identificados en el análisis de
+seguridad (tipo de diabetes, comorbilidades y nivel de glucosa promedio), así
+como al número de seguro social.
+
+![Diagrama de clases del dominio de Identidad y Perfil.](diagrams/diagrama_clases.png){#fig-clases width=95%}
